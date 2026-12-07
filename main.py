@@ -1,13 +1,17 @@
 from dataclasses import dataclass
 import cvxpy as cp
 import numpy as np
+import pyvis
+from pyvis.network import Network
 
 from typing import List, Dict
 
 alpha = 0.2
 beta = 10
 
-verbose = False
+edge_ind = 0 
+
+digits = 5
 
 @dataclass
 class Node:
@@ -40,52 +44,13 @@ class Flow:
     cost: float
     edge_flows: Dict[int, int]
 
-#Placeholder
-def get_opt_func(a:int, b:int) -> function:
-    return lambda f: a*cp.square(f)+f*b
-
-def get_nash_func(a: int, b: int) -> function:
-    return lambda f: 0.5*a*cp.square(f)+f*b
-
-def get_cost_func(a: int, b:int) -> function:
-    return lambda f: f * (a * f + b)
-
-def make_graph_ex1() -> Graph:
-    nodes = [Node(0, is_source=True, source=0), Node(1, is_term=True, term=0)]
-    edges = [
-        Edge(0, get_opt_func(1,0), get_nash_func(1,0), get_cost_func(1,0), 0, 1),
-        Edge(1, get_opt_func(0,15), get_nash_func(0,15), get_cost_func(0, 15), 0, 1)
-        ]
-    edges.sort(key=lambda e: e.id)
-    return Graph(nodes, len(nodes), edges, len(edges), {0:10})
-
-def make_graph_braess() -> Graph:
-    nodes = [
-        Node(0, is_source=True, source=0),
-        Node(1),
-        Node(2),
-        Node(3, is_term=True, term=0)
-        ]
-
-    edges = [
-        Edge(0, get_opt_func(0,1), get_nash_func(0,1), get_cost_func(0,1),0,1),
-        Edge(1, get_opt_func(1,0), get_nash_func(1,0), get_cost_func(1,0),0,2),
-        Edge(2, get_opt_func(0,1), get_nash_func(0,1), get_cost_func(0,1),2,3),
-        Edge(3, get_opt_func(1,0), get_nash_func(1,0), get_cost_func(1,0),1,3),
-        Edge(4, get_opt_func(0,0), get_nash_func(0,0), get_cost_func(0,0),2,1)
-    ]
-
-    edges.sort(key=lambda edge: edge.id)
-
-    return Graph(nodes, len(nodes), edges, len(edges), {0:1})
-
-def get_cost(f: Flow) -> int: 
-    cost = 0
-    for edge in range(f.graph.edge_ct):
-        edge_flow = f.edge_flows[edge]
-        cost += edge_flow * f.graph.edges[edge].cost_func(edge_flow)
-    
-    return cost
+def create_bpr_edge(distance: float, speed_limit: int, capacity: float, source: int, term: int):
+    opt_func = lambda f: (distance/speed_limit) * f  + (distance*alpha * cp.power(f,beta+1)) / (speed_limit*math.pow(capacity, beta))
+    nash_func = lambda f: (distance/speed_limit) * f  + (distance*alpha * cp.power(f,beta+1)) / (speed_limit*math.pow(capacity, beta)*(beta+1))
+    cost_func = lambda f: f * (distance/speed_limit) * (1 + alpha*math.pow((f/capacity), beta))
+    new_edge = Edge(edge_ind, opt_func, nash_func, cost_func, source, term)
+    edge_ind += 1
+    return new_edge
 
 def create_flow_constraints(f: cp.Variable, g: Graph) -> list:
     constraints = []
@@ -126,12 +91,8 @@ def get_opt_flow(g: Graph) -> Flow:
 
     prob = cp.Problem(obj, constraints)
     prob.solve()
-    if verbose:
-        print("status:", prob.status)
-        print("optimal value", prob.value)
-        print("optimal flow", f.value)
 
-    return Flow(g, prob.value, dict([(k, f.value[k]) for k in range(f.shape[0])]))
+    return Flow(g, prob.value, dict([(k, round(f.value[k], digits)) for k in range(f.shape[0])]))
 
 def get_nash_flow(g: Graph) -> Flow:
     f = cp.Variable(len(g.edges), nonneg=True)
@@ -146,14 +107,20 @@ def get_nash_flow(g: Graph) -> Flow:
     prob.solve()
 
     
-    cost = sum([g.edges[k].cost_func(f.value[k]) for k in range(f.shape[0])])
+    cost = round(sum([g.edges[k].cost_func(f.value[k]) for k in range(f.shape[0])]), digits)
 
-    if verbose: 
-        print("status:", prob.status)
-        print("optimal value", cost)
-        print("optimal flow", f.value)
+    return Flow(g, cost, dict([(k, round(f.value[k], digits)) for k in range(f.shape[0])]))
 
-    return Flow(g, cost, dict([(k, f.value[k]) for k in range(f.shape[0])]))
+def visualize(flow: Flow) -> None:
+    max_weight = max(list(flow.edge_flows.values()))
+    net = Network()
+    for node in flow.graph.nodes:
+        net.add_node(node.id, label=str(node.id), shape="circle")
+
+    for edge in flow.graph.edges:
+        net.add_edge(edge.source, edge.term, weight=flow.edge_flows[edge.id]/max_weight)
+
+    net.save_graph("opt.html")
 
 graph = make_graph_braess()
 
@@ -163,3 +130,5 @@ nash = get_nash_flow(graph)
 print("Nash cost: ", nash.cost)
 print("Optimal cost: ", opt.cost)
 print("Price of anarchy: ", nash.cost/opt.cost)
+
+visualize(opt)
