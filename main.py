@@ -11,6 +11,8 @@ beta = 10
 
 edge_ind = 0 
 
+edge_ind = 0 
+
 digits = 5
 
 @dataclass
